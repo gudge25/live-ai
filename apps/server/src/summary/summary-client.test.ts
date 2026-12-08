@@ -62,13 +62,12 @@ describe('summaryClientFactory', () => {
   it('omits temperature while the models lookup fails, warns, and retries after the backoff', async () => {
     vi.useFakeTimers();
     let modelsUp = false;
-    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
-      url === MODELS_URL
-        ? modelsUp
-          ? modelsResponse(['max_tokens', 'temperature'])
-          : new Response('boom', { status: 500 })
-        : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }),
-    );
+    const chatResponse = () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 });
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
+      if (url !== MODELS_URL) return chatResponse();
+      if (!modelsUp) return new Response('boom', { status: 500 });
+      return modelsResponse(['max_tokens', 'temperature']);
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
     const client = summaryClientFactory(opts);
     const { log, warn } = fakeLog();
