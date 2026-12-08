@@ -9,7 +9,13 @@ function fakeLog() {
   return { log: { warn } as unknown as Logger, warn };
 }
 
-const fetchMockOf = (impl: (url: string, init?: RequestInit) => Promise<Response>) => vi.fn(impl);
+const MODELS_URL = 'https://llm-gateway.assemblyai.com/v1/models';
+const modelsResponse = (params: string[]) =>
+  new Response(JSON.stringify({ data: [{ id: 'qwen3.5-4b-32k-fast', supported_parameters: params }] }), { status: 200 });
+
+/** Answers the models lookup with a model that accepts temperature, and everything else with `impl`. */
+const fetchMockOf = (impl: (url: string, init?: RequestInit) => Promise<Response>, params = ['max_tokens', 'temperature']) =>
+  vi.fn(async (url: string, init?: RequestInit) => (url === MODELS_URL ? modelsResponse(params) : impl(url, init)));
 
 const originalFetch = globalThis.fetch;
 afterEach(() => {
@@ -27,8 +33,7 @@ describe('summaryClientFactory', () => {
     const summary = await client('Agent: hi\nCaller: hello', log);
 
     expect(summary).toBe('Short summary.');
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0]!;
+    const [url, init] = fetchMock.mock.calls.find(([u]) => u !== MODELS_URL)!;
     expect(url).toBe('https://llm-gateway.assemblyai.com/v1/chat/completions');
     expect(init!.headers).toMatchObject({ authorization: 'aai-key-123' });
     const body = JSON.parse(init!.body as string);
@@ -43,13 +48,41 @@ describe('summaryClientFactory', () => {
     });
   });
 
+  it('omits temperature when the model does not list it as supported', async () => {
+    const fetchMock = fetchMockOf(async () => new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }), ['max_tokens']);
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const { log } = fakeLog();
+
+    await summaryClientFactory(opts)('text', log);
+
+    const [, init] = fetchMock.mock.calls.find(([u]) => u !== MODELS_URL)!;
+    expect(JSON.parse(init!.body as string)).not.toHaveProperty('temperature');
+  });
+
+  it('omits temperature when the models lookup fails, and looks the model up only once', async () => {
+    const fetchMock = vi.fn(async (url: string, _init?: RequestInit) =>
+      url === MODELS_URL ? new Response('boom', { status: 500 }) : new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), { status: 200 }),
+    );
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const client = summaryClientFactory(opts);
+    const { log } = fakeLog();
+
+    await client('a', log);
+    await client('b', log);
+
+    const chat = fetchMock.mock.calls.filter(([u]) => u !== MODELS_URL);
+    expect(chat).toHaveLength(2);
+    expect(JSON.parse(chat[0]![1]!.body as string)).not.toHaveProperty('temperature');
+    expect(fetchMock.mock.calls.filter(([u]) => u === MODELS_URL)).toHaveLength(1);
+  });
+
   it('returns undefined and logs a warning on a non-2xx response', async () => {
     globalThis.fetch = fetchMockOf(async () => new Response(JSON.stringify({ message: 'nope' }), { status: 400 })) as unknown as typeof fetch;
     const client = summaryClientFactory(opts);
     const { log, warn } = fakeLog();
 
     expect(await client('text', log)).toBeUndefined();
-    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }), expect.any(String));
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ status: 400, body: expect.stringContaining('nope') }), expect.any(String));
   });
 
   it('returns undefined and logs a warning on timeout', async () => {
