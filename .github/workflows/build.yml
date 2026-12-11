@@ -26,6 +26,15 @@ jobs:
       - run: pnpm -r typecheck
       - run: pnpm -r build
       - run: pnpm test:coverage
+      - name: Package Chrome extension
+        run: pnpm --filter @live-ai/extension zip
+      - name: Upload Chrome extension artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chrome-extension
+          path: apps/extension/.output/*-chrome.zip
+          if-no-files-found: error
+          retention-days: 30
       - name: Rewrite lcov paths to be repo-root-relative (each package's vitest run records them relative to its own directory)
         run: |
           sed -i 's#^SF:#SF:packages/shared/#' packages/shared/coverage/lcov.info
