@@ -34,6 +34,7 @@ jobs:
           name: chrome-extension
           path: apps/extension/.output/*-chrome.zip
           if-no-files-found: error
+          include-hidden-files: true
           retention-days: 30
       - name: Rewrite lcov paths to be repo-root-relative (each package's vitest run records them relative to its own directory)
         run: |
